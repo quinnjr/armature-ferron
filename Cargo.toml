@@ -1,8 +1,8 @@
 [package]
 name = "armature-ferron"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
-rust-version = "1.94.1"
+rust-version = "1.100"
 authors = ["Joseph Quinn <quinn.josephr@proton.me>"]
 license = "Apache-2.0"
 repository = "https://github.com/quinnjr/armature-ferron"
@@ -36,12 +36,13 @@ url = "2.5"
 uuid = { version = "1.26", features = ["v4"] }
 
 # Time utilities
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "0.3.47", features = ["parsing"] }
 
 [dev-dependencies]
 cargo-husky = { version = "1.5", default-features = false, features = ["user-hooks"] }
 tokio-test = "0.4"
 tempfile = "3.27"
+time = { version = "0.3.47", features = ["macros"] }
 
 [features]
 default = []
