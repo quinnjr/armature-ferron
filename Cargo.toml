@@ -27,7 +27,7 @@ nix = { version = "0.31", features = ["signal", "process"] }
 reqwest = { version = "0.13", features = ["json"], default-features = false }
 
 # File watching for config reload
-notify = "8.2"
+notify = "9.0"
 
 # URL parsing
 url = "2.5"
