@@ -5,10 +5,11 @@
 
 use crate::config::normalize_backend_url;
 use crate::error::{FerronError, Result};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
+use time::OffsetDateTime;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -26,10 +27,12 @@ pub struct ServiceInstance {
     pub weight: u32,
     /// Metadata for the instance
     pub metadata: HashMap<String, String>,
-    /// Registration timestamp
-    pub registered_at: DateTime<Utc>,
-    /// Last heartbeat timestamp
-    pub last_heartbeat: DateTime<Utc>,
+    /// Registration timestamp (UTC, serialised as RFC 3339 with a `Z` suffix)
+    #[serde(with = "crate::rfc3339")]
+    pub registered_at: OffsetDateTime,
+    /// Last heartbeat timestamp (UTC, serialised as RFC 3339 with a `Z` suffix)
+    #[serde(with = "crate::rfc3339")]
+    pub last_heartbeat: OffsetDateTime,
     /// Whether the instance is healthy
     pub healthy: bool,
     /// Tags for filtering
@@ -39,7 +42,7 @@ pub struct ServiceInstance {
 impl ServiceInstance {
     /// Create a new service instance
     pub fn new(service_name: impl Into<String>, url: impl Into<String>) -> Self {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         Self {
             id: Uuid::new_v4().to_string(),
             service_name: service_name.into(),
@@ -73,12 +76,14 @@ impl ServiceInstance {
 
     /// Update heartbeat timestamp
     pub fn heartbeat(&mut self) {
-        self.last_heartbeat = Utc::now();
+        self.last_heartbeat = OffsetDateTime::now_utc();
     }
 
     /// Check if the instance is stale (no heartbeat for given duration)
-    pub fn is_stale(&self, max_age: chrono::Duration) -> bool {
-        Utc::now() - self.last_heartbeat > max_age
+    pub fn is_stale(&self, max_age: Duration) -> bool {
+        // A signed `time::Duration` compares directly against the unsigned
+        // `std::time::Duration`: a heartbeat in the future is never stale.
+        OffsetDateTime::now_utc() - self.last_heartbeat > max_age
     }
 }
 
@@ -265,7 +270,7 @@ impl ServiceRegistry {
     }
 
     /// Remove stale instances (no heartbeat for given duration)
-    pub async fn remove_stale(&self, max_age: chrono::Duration) -> Vec<(String, String)> {
+    pub async fn remove_stale(&self, max_age: Duration) -> Vec<(String, String)> {
         let mut removed = Vec::new();
         let mut services = self.services.write().await;
 
@@ -312,8 +317,8 @@ impl ServiceRegistry {
     /// Start background cleanup of stale instances
     pub fn start_cleanup(
         self: Arc<Self>,
-        check_interval: std::time::Duration,
-        max_age: chrono::Duration,
+        check_interval: Duration,
+        max_age: Duration,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(check_interval);
@@ -363,6 +368,50 @@ pub struct RegistryStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::macros::datetime;
+
+    /// `ServiceInstance` JSON as written by armature-ferron 0.3 (chrono).
+    const CHRONO_INSTANCE_JSON: &str = r#"{"id":"i-1","service_name":"api","url":"http://localhost:3000","weight":1,"metadata":{},"registered_at":"2026-01-02T03:04:05Z","last_heartbeat":"2026-01-02T03:04:05.120Z","healthy":true,"tags":[]}"#;
+
+    #[test]
+    fn test_instance_wire_format_is_byte_identical_to_chrono() {
+        let mut instance = ServiceInstance::new("api", "http://localhost:3000");
+        instance.id = "i-1".to_string();
+        instance.registered_at = datetime!(2026-01-02 03:04:05 UTC);
+        instance.last_heartbeat = datetime!(2026-01-02 03:04:05.12 UTC);
+        assert_eq!(
+            serde_json::to_string(&instance).unwrap(),
+            CHRONO_INSTANCE_JSON
+        );
+    }
+
+    #[test]
+    fn test_chrono_written_instance_still_loads() {
+        let instance: ServiceInstance = serde_json::from_str(CHRONO_INSTANCE_JSON).unwrap();
+        assert_eq!(instance.registered_at, datetime!(2026-01-02 03:04:05 UTC));
+        assert_eq!(
+            instance.last_heartbeat,
+            datetime!(2026-01-02 03:04:05.12 UTC)
+        );
+        let offset = CHRONO_INSTANCE_JSON.replace("03:04:05.120Z", "05:04:05.120+02:00");
+        let instance: ServiceInstance = serde_json::from_str(&offset).unwrap();
+        assert_eq!(
+            instance.last_heartbeat,
+            datetime!(2026-01-02 03:04:05.12 UTC)
+        );
+    }
+
+    #[test]
+    fn test_is_stale() {
+        let mut instance = ServiceInstance::new("api", "http://localhost:3000");
+        assert!(!instance.is_stale(Duration::from_secs(60)));
+        instance.last_heartbeat = OffsetDateTime::now_utc() - time::Duration::minutes(2);
+        assert!(instance.is_stale(Duration::from_secs(60)));
+        assert!(!instance.is_stale(Duration::from_secs(u64::MAX)));
+        // A heartbeat in the future is never stale.
+        instance.last_heartbeat = OffsetDateTime::now_utc() + time::Duration::minutes(2);
+        assert!(!instance.is_stale(Duration::ZERO));
+    }
 
     #[tokio::test]
     async fn test_register_and_get() {

@@ -11,6 +11,13 @@ Earlier changes are recorded in the workspace [`CHANGELOG.md`](../CHANGELOG.md).
 
 ### Changed
 
+- **Breaking:** replaced `chrono` with `time` 0.3 (`chrono` is unmaintained, RUSTSEC-2026-0543); this crate no longer depends on `chrono`. Changed public API:
+  - `registry::ServiceInstance::registered_at` / `last_heartbeat`: `chrono::DateTime<Utc>` → `time::OffsetDateTime` (UTC).
+  - `health::HealthCheckResult::checked_at`: `chrono::DateTime<Utc>` → `time::OffsetDateTime` (UTC).
+  - `ServiceInstance::is_stale(max_age)`, `ServiceRegistry::remove_stale(max_age)` and `ServiceRegistry::start_cleanup(check_interval, max_age)`: `max_age` is now `std::time::Duration` (was `chrono::Duration`).
+  - The serde wire format is unchanged: these timestamps are still written byte-for-byte as chrono wrote them (RFC 3339, UTC, `Z`, 0/3/6/9 fractional digits), and data written by earlier versions still loads.
+  - Migration: pass `std::time::Duration::from_secs(n)` where you passed `chrono::Duration::seconds(n)`, and use `time::OffsetDateTime::now_utc()` instead of `chrono::Utc::now()`.
+
 - Raised the MSRV to Rust 1.100 (`rust-version = "1.100"`); the CI MSRV job now checks on 1.100.0.
 
 ## [0.3.0] - 2026-10-17
