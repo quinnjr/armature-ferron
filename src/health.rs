@@ -5,7 +5,6 @@
 
 use crate::error::Result;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -53,8 +52,9 @@ pub struct HealthCheckResult {
     pub http_status: Option<u16>,
     /// Error message (if unhealthy)
     pub error: Option<String>,
-    /// Timestamp of the check
-    pub checked_at: DateTime<Utc>,
+    /// Timestamp of the check (UTC, serialised as RFC 3339 with a `Z` suffix)
+    #[serde(with = "crate::rfc3339")]
+    pub checked_at: time::OffsetDateTime,
     /// Consecutive failures
     pub consecutive_failures: u32,
     /// Consecutive successes
@@ -70,7 +70,7 @@ impl HealthCheckResult {
             response_time_ms: Some(response_time_ms),
             http_status: Some(http_status),
             error: None,
-            checked_at: Utc::now(),
+            checked_at: time::OffsetDateTime::now_utc(),
             consecutive_failures: 0,
             consecutive_successes: 1,
         }
@@ -84,7 +84,7 @@ impl HealthCheckResult {
             response_time_ms: None,
             http_status: None,
             error: Some(error.into()),
-            checked_at: Utc::now(),
+            checked_at: time::OffsetDateTime::now_utc(),
             consecutive_failures: 1,
             consecutive_successes: 0,
         }
@@ -258,7 +258,7 @@ impl HealthCheck for HttpHealthChecker {
                         response_time_ms: Some(elapsed),
                         http_status: Some(status),
                         error: Some(format!("Unexpected status code: {}", status)),
-                        checked_at: Utc::now(),
+                        checked_at: time::OffsetDateTime::now_utc(),
                         consecutive_failures: 1,
                         consecutive_successes: 0,
                     }
@@ -417,6 +417,25 @@ impl HealthState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::macros::datetime;
+
+    #[test]
+    fn test_checked_at_wire_format_matches_chrono() {
+        let mut result = HealthCheckResult::healthy("http://b".to_string(), 5, 200);
+        result.checked_at = datetime!(2026-01-02 03:04:05.1234 UTC);
+        let json = serde_json::to_string(&result).unwrap();
+        assert!(
+            json.contains(r#""checked_at":"2026-01-02T03:04:05.123400Z""#),
+            "{json}"
+        );
+
+        // JSON written by chrono loads back.
+        let loaded: HealthCheckResult = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.checked_at, datetime!(2026-01-02 03:04:05.1234 UTC));
+        let old = json.replace("03:04:05.123400Z", "03:04:05Z");
+        let loaded: HealthCheckResult = serde_json::from_str(&old).unwrap();
+        assert_eq!(loaded.checked_at, datetime!(2026-01-02 03:04:05 UTC));
+    }
 
     #[test]
     fn test_health_status_availability() {

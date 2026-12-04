@@ -36,12 +36,13 @@ url = "2.5"
 uuid = { version = "1.26", features = ["v4"] }
 
 # Time utilities
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "0.3.47", features = ["parsing"] }
 
 [dev-dependencies]
 cargo-husky = { version = "1.5", default-features = false, features = ["user-hooks"] }
 tokio-test = "0.4"
 tempfile = "3.27"
+time = { version = "0.3.47", features = ["macros"] }
 
 [features]
 default = []
